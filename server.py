@@ -86,6 +86,17 @@ def get_measurements(device_id:str,measurement_types:str,date_begin:int,date_end
         p["module_id"]=module_id
     return {"measurements":api("getmeasure",p),"limit":1024}
 
+@mcp.tool()
+def get_heating_homes()->list[dict]:
+    """List Netatmo Energy homes, rooms and heating modules. Read-only."""
+    return api("homesdata").get("homes",[])
+
+@mcp.tool()
+def get_thermostat_status(home_id:str="")->list[dict]:
+    """Read heating status, measured and target temperatures, modes, boiler activity and battery information where available. If home_id is omitted, query all homes."""
+    ids=[home_id] if home_id else [h["id"] for h in api("homesdata").get("homes",[]) if h.get("id")]
+    return [api("homestatus",{"home_id":i}).get("home",{}) for i in ids]
+
 if __name__=="__main__":
     import uvicorn
     uvicorn.run(mcp.streamable_http_app(),host="0.0.0.0",port=int(os.environ.get("PORT","8080")),access_log=False)
