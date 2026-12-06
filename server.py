@@ -33,13 +33,13 @@ def refresh(t):
     os.replace(tmp,path)
     return t
 
-def api(endpoint,params=None):
+def api(endpoint,params=None,write=False):
     with lock:
         t = load()
         if t.get("expires_at",0)<time.time()+60:
             t=refresh(t)
         for attempt in range(2):
-            r=httpx.get(base+"/api/"+endpoint,params=params,headers={"Authorization":"Bearer "+t["access_token"]},timeout=30)
+            r=httpx.request("POST" if write else "GET",base+"/api/"+endpoint,params=None if write else params,data=params if write else None,headers={"Authorization":"Bearer "+t["access_token"]},timeout=30)
             if r.status_code==401 and attempt==0:
                 t=refresh(t)
                 continue
@@ -96,6 +96,30 @@ def get_thermostat_status(home_id:str="")->list[dict]:
     """Read heating status, measured and target temperatures, modes, boiler activity and battery information where available. If home_id is omitted, query all homes."""
     ids=[home_id] if home_id else [h["id"] for h in api("homesdata").get("homes",[]) if h.get("id")]
     return [api("homestatus",{"home_id":i}).get("home",{}) for i in ids]
+
+def heating_room(home_id,room_id):
+    homes=get_thermostat_status(home_id)
+    matches=[(h["id"],r["id"]) for h in homes for r in h.get("rooms",[]) if "therm_setpoint_temperature" in r and (not room_id or r.get("id")==room_id)]
+    if len(matches)!=1:
+        raise ValueError("Select exactly one heating room using home_id and room_id")
+    return matches[0]
+
+@mcp.tool()
+def set_temperature(temperature:float,duration_minutes:int=180,home_id:str="",room_id:str="")->dict:
+    """Set a temporary heating target in Celsius only when explicitly requested. Defaults to three hours."""
+    if not 7<=temperature<=30 or not 5<=duration_minutes<=1440:
+        raise ValueError("Temperature must be 7-30 C and duration 5-1440 minutes")
+    h,r=heating_room(home_id,room_id)
+    end=int(time.time())+duration_minutes*60
+    result=api("setroomthermpoint",{"home_id":h,"room_id":r,"mode":"manual","temp":temperature,"endtime":end},write=True)
+    return {"requested_temperature":temperature,"endtime":end,"api_response":result,"status":get_thermostat_status(h)}
+
+@mcp.tool()
+def resume_heating_schedule(home_id:str="",room_id:str="")->dict:
+    """Resume the selected room heating schedule only when explicitly requested."""
+    h,r=heating_room(home_id,room_id)
+    result=api("setroomthermpoint",{"home_id":h,"room_id":r,"mode":"home"},write=True)
+    return {"api_response":result,"status":get_thermostat_status(h)}
 
 if __name__=="__main__":
     import uvicorn
