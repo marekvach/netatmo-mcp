@@ -121,6 +121,28 @@ def resume_heating_schedule(home_id:str="",room_id:str="")->dict:
     result=api("setroomthermpoint",{"home_id":h,"room_id":r,"mode":"home"},write=True)
     return {"api_response":result,"status":get_thermostat_status(h)}
 
+def camera_list(home_id=""):
+    return [{"home_id":h["id"],**{k:v for k,v in m.items() if k in ("id","type","name","monitoring","floodlight","wifi_state","wifi_strength","sd_status","alim_status","firmware_revision","reachable")}} for h in get_thermostat_status(home_id) for m in h.get("modules",[]) if m.get("type") in ("NOC","NACamera","NDB")]
+
+@mcp.tool()
+def get_cameras(home_id:str="")->list[dict]:
+    """Read camera status, monitoring, floodlight, Wi-Fi and SD card state."""
+    return camera_list(home_id)
+
+@mcp.tool()
+def get_camera_events(home_id:str="",limit:int=100)->dict:
+    """Retrieve recent camera events. Results are limited by the API; do not assume complete daily coverage."""
+    if not 1<=limit<=100:
+        raise ValueError("Limit must be 1-100")
+    ids=list(dict.fromkeys(c["home_id"] for c in camera_list(home_id)))
+    events=[]
+    for h in ids:
+        body=api("getevents",{"home_id":h,"size":limit})
+        rows=body.get("events",[])
+        for e in rows:
+            events.append({k:e[k] for k in ("id","event_id","time","type","camera_id","module_id","message","event_list","subevents") if k in e})
+    return {"events":events,"limit_per_home":limit,"coverage":"Recent events only; notification delivery counts are not available."}
+
 if __name__=="__main__":
     import uvicorn
     uvicorn.run(mcp.streamable_http_app(),host="0.0.0.0",port=int(os.environ.get("PORT","8080")),access_log=False)
